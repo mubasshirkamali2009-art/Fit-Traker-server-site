@@ -19,7 +19,7 @@ router.get("/", auth, async (req, res, next) => {
         age: 0,
         goal: "maintain",
         activityLevel: "moderate",
-        calorieTarget: 0,
+        calorieTarget: 2000,
         isOnboarded: false,
       });
     }

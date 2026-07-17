@@ -4,6 +4,24 @@ const auth = require("../middleware/auth");
 
 const router = Router();
 
+// GET /api/nutrition/foods — search for foods (public route)
+router.get("/foods", async (req, res, next) => {
+  try {
+    const { search } = req.query;
+    const db = await connectDB();
+    
+    let query = {};
+    if (search) {
+      query = { name: { $regex: search, $options: "i" } };
+    }
+    
+    const foods = await db.collection("foods").find(query).limit(30).toArray();
+    res.json(foods);
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/nutrition — list user's food logs (newest first)
 router.get("/", auth, async (req, res, next) => {
   try {

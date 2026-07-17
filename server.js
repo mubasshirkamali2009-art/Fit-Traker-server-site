@@ -4,10 +4,7 @@ const cors = require("cors");
 
 const usersRouter = require("./src/routes/users");
 const profileRouter = require("./src/routes/profile");
-const exercisesRouter = require("./src/routes/exercises");
-const routinesRouter = require("./src/routes/routines");
 const nutritionRouter = require("./src/routes/nutrition");
-const photosRouter = require("./src/routes/photos");
 const aiRouter = require("./src/routes/ai");
 const errorHandler = require("./src/middleware/errorHandler");
 
@@ -35,10 +32,7 @@ app.get("/api/health", (req, res) => {
 // ─── Routes ───────────────────────────────────────────────────────────────────
 app.use("/api/users", usersRouter);
 app.use("/api/profile", profileRouter);
-app.use("/api/exercises", exercisesRouter);
-app.use("/api/routines", routinesRouter);
 app.use("/api/nutrition", nutritionRouter);
-app.use("/api/photos", photosRouter);
 app.use("/api/ai", aiRouter);
 
 // ─── Global Error Handler ─────────────────────────────────────────────────────

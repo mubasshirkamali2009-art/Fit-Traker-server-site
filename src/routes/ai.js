@@ -1,99 +1,72 @@
 const { Router } = require("express");
 const auth = require("../middleware/auth");
-const { connectDB } = require("../db");
 
 const router = Router();
 
 const GEMINI_URL =
   "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
 
-// GET /api/ai/chat — load persisted chat history
-router.get("/chat", auth, async (req, res, next) => {
-  try {
-    const db = await connectDB();
-    const chatLogs = await db
-      .collection("chat_history")
-      .find({ userId: req.user.id })
-      .sort({ createdAt: 1 })
-      .toArray();
-
-    const formatted = chatLogs.map((log) => ({
-      role: log.role,
-      content: log.content,
-      id: log._id.toString(),
-    }));
-
-    res.json(formatted);
-  } catch (err) {
-    next(err);
-  }
-});
-
-// POST /api/ai/chat — persist a single chat message
-router.post("/chat", auth, async (req, res, next) => {
-  try {
-    const { role, content } = req.body;
-    if (!role || !content)
-      return res.status(400).json({ error: "Missing role or content" });
-
-    const db = await connectDB();
-    await db.collection("chat_history").insertOne({
-      userId: req.user.id,
-      role,
-      content,
-      createdAt: new Date(),
-    });
-
-    res.status(201).json({ success: true });
-  } catch (err) {
-    next(err);
-  }
-});
-
-// POST /api/ai — unified AI actions
-// body: { action: "estimate-calories" | "chat" | "generate-routine", ...params }
 router.post("/", auth, async (req, res, next) => {
   try {
     const { action } = req.body;
     const apiKey = process.env.GEMINI_API_KEY;
 
+    if (action !== "generate-diet") {
+      return res.status(400).json({ error: "Invalid action" });
+    }
+
     if (!apiKey) {
-      return res.json(fallbackResponse(action, req.body));
+      console.warn("GEMINI_API_KEY not set — using offline mock mode.");
+      return res.json(getMockDietPlan(req.body.goal || "maintain"));
     }
 
-    if (action === "estimate-calories") {
-      return res.json(await estimateCalories(req.body.foodName, apiKey));
-    }
-    if (action === "chat") {
-      return res.json(
-        await handleChat(
-          req.body.message,
-          req.body.history,
-          req.body.profile,
-          apiKey
-        )
-      );
-    }
-    if (action === "generate-routine") {
-      return res.json(
-        await generateRoutine(
-          req.body.goal,
-          req.body.focus,
-          req.body.duration,
-          apiKey
-        )
-      );
-    }
+    const { weight, height, age, goal, gender, activityLevel } = req.body;
 
-    return res.status(400).json({ error: "Invalid action" });
+    const prompt = `You are a professional dietitian and health planner.
+Create a customized full-day eating plan for a user with these stats:
+- Gender: ${gender || "unspecified"}
+- Weight: ${weight || 70} kg
+- Height: ${height || 170} cm
+- Age: ${age || 25} years old
+- Fitness Goal: ${goal || "maintain"} (bulk, cut, or maintain)
+- Activity Level: ${activityLevel || "moderate"}
+
+Structure the plan into meals: Breakfast, Morning Snack (optional), Lunch, Afternoon Snack (optional), Dinner.
+For each meal, suggest healthy food items, portion sizes, and calorie counts.
+Also provide the total calculated daily calories, daily macronutrients (carbs, protein, fat in grams), and a list of 3 dietitian tips tailored to their goal.
+
+Respond ONLY with a JSON object matching this schema. Do not output any backticks or markdown:
+{
+  "meals": [
+    {
+      "name": "Breakfast",
+      "description": "Portion size, food details",
+      "calories": 450
+    }
+  ],
+  "totalCalories": 2000,
+  "macros": {
+    "carbs": 220,
+    "protein": 130,
+    "fat": 65
+  },
+  "dietitianTips": [
+    "Tip 1",
+    "Tip 2",
+    "Tip 3"
+  ]
+}`;
+
+    const plan = await callGemini(prompt, apiKey);
+    return res.json(plan);
   } catch (err) {
-    next(err);
+    console.error("AI Route error:", err);
+    // If Gemini fails, fallback gracefully to mock plan so user experience is not broken
+    return res.json(getMockDietPlan(req.body.goal || "maintain"));
   }
 });
 
-// ─── Gemini helpers ───────────────────────────────────────────────────────────
-
-async function callGemini(prompt, apiKey, temperature = 0.3) {
+async function callGemini(prompt, apiKey) {
   const response = await fetch(`${GEMINI_URL}?key=${apiKey}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -101,7 +74,7 @@ async function callGemini(prompt, apiKey, temperature = 0.3) {
       contents: [{ parts: [{ text: prompt }] }],
       generationConfig: {
         responseMimeType: "application/json",
-        temperature,
+        temperature: 0.3,
       },
     }),
   });
@@ -117,111 +90,62 @@ async function callGemini(prompt, apiKey, temperature = 0.3) {
   return JSON.parse(text);
 }
 
-async function estimateCalories(foodName, apiKey) {
-  const prompt = `You are a professional nutritionist. Estimate the calories, macronutrients (carbs, protein, fat in grams), and give a short 1-2 sentence ingredient breakdown for: "${foodName}".
-Respond ONLY with a JSON object matching this schema:
-{
-  "calories": number,
-  "breakdown": "string",
-  "macros": { "carbs": number, "protein": number, "fat": number }
-}`;
-  return callGemini(prompt, apiKey, 0.2);
-}
-
-async function handleChat(message, history = [], profile = {}, apiKey) {
-  const profileContext = `User Profile:
-- Height: ${profile.height} cm
-- Weight: ${profile.weight} kg
-- Age: ${profile.age} years old
-- Fitness Goal: ${profile.goal}
-- Activity Level: ${profile.activityLevel}
-- Daily Calorie Target: ${profile.calorieTarget} kcal`;
-
-  const chatHistoryContext = history
-    .slice(-10)
-    .map((h) => `${h.role === "user" ? "User" : "Coach"}: ${h.content}`)
-    .join("\n");
-
-  const prompt = `You are FitTrack AI, a personal workout, health, and fitness coach.
-${profileContext}
-
-Recent chat history:
-${chatHistoryContext}
-User: ${message}
-
-If the user explicitly asks to build/create/save a routine, use the create_routine tool.
-Respond ONLY with a JSON object:
-{
-  "reply": "your answer",
-  "toolCall": {
-    "name": "create_routine",
-    "arguments": {
-      "name": "string",
-      "description": "string",
-      "exercises": [{ "name": "string", "description": "string", "category": "strength|yoga|cardio|hiit", "duration": number, "calories": number, "instructions": ["string"] }]
-    }
-  } (or null if no routine needed)
-}`;
-  return callGemini(prompt, apiKey, 0.3);
-}
-
-async function generateRoutine(goal, focus, duration, apiKey) {
-  const prompt = `Generate a customized workout routine focusing on: "${focus}" body parts, goal: "${goal}", target duration: ${duration} minutes.
-Respond ONLY with a JSON object:
-{
-  "name": "string",
-  "description": "string",
-  "exercises": [{ "name": "string", "description": "string", "category": "strength|yoga|cardio|hiit", "duration": number, "calories": number, "instructions": ["string"] }]
-}`;
-  return callGemini(prompt, apiKey, 0.5);
-}
-
-// ─── Offline fallback (no API key) ───────────────────────────────────────────
-
-function fallbackResponse(action, body) {
-  console.warn("GEMINI_API_KEY not set — using offline mock mode.");
-
-  if (action === "estimate-calories") {
-    const food = (body.foodName || "").toLowerCase();
-    if (food.includes("egg"))
-      return { calories: 140, breakdown: "2 large eggs: ~140 kcal.", macros: { carbs: 1, protein: 13, fat: 10 } };
-    if (food.includes("banana"))
-      return { calories: 105, breakdown: "1 medium banana: ~105 kcal.", macros: { carbs: 27, protein: 1, fat: 0 } };
-    if (food.includes("pizza"))
-      return { calories: 580, breakdown: "2 slices pepperoni pizza: ~580 kcal.", macros: { carbs: 64, protein: 26, fat: 22 } };
-    return { calories: 250, breakdown: "Estimated based on average portions.", macros: { carbs: 30, protein: 12, fat: 8 } };
-  }
-
-  if (action === "chat") {
-    const msg = (body.message || "").toLowerCase();
-    if (msg.includes("save") || msg.includes("create") || msg.includes("routine")) {
-      return {
-        reply: "I've designed a quick routine for you!",
-        toolCall: {
-          name: "create_routine",
-          arguments: {
-            name: "AI Demo Workout",
-            description: "A quick AI-designed workout routine.",
-            exercises: [
-              { name: "Jumping Jacks", description: "Warm-up.", category: "cardio", duration: 5, calories: 45, instructions: ["Jump and spread arms", "Return"] },
-              { name: "Plank Hold", description: "Core stability.", category: "hiit", duration: 2, calories: 15, instructions: ["Support on forearms", "Hold"] },
-            ],
-          },
-        },
-      };
-    }
-    return { reply: `Demo mode (set GEMINI_API_KEY for real AI). You said: "${body.message}"`, toolCall: null };
-  }
-
-  if (action === "generate-routine") {
+function getMockDietPlan(goal) {
+  if (goal === "cut") {
     return {
-      name: `AI ${body.focus || "Full Body"} Architect`,
-      description: `Focusing on ${body.focus} for ${body.goal} goal.`,
-      exercises: [{ name: "AI Guided Squats", description: "Lower body.", category: "strength", duration: 10, calories: 80, instructions: ["Lower hips parallel", "Push back up"] }],
+      meals: [
+        { name: "Breakfast", description: "3 Scrambled Eggs with spinach and 1 slice of whole wheat toast", calories: 310 },
+        { name: "Morning Snack", description: "Greek Yogurt (150g) with a handful of blueberries", calories: 130 },
+        { name: "Lunch", description: "Grilled Chicken Breast (150g) with quinoa (100g) and mixed salad", calories: 420 },
+        { name: "Afternoon Snack", description: "1 medium Apple with 1 tbsp peanut butter", calories: 180 },
+        { name: "Dinner", description: "Baked Salmon (150g) with steamed broccoli and sweet potato (100g)", calories: 480 }
+      ],
+      totalCalories: 1520,
+      macros: { carbs: 120, protein: 135, fat: 55 },
+      dietitianTips: [
+        "Drink at least 3 liters of water daily to support fat oxidation and fullness.",
+        "Prioritize lean protein in every meal to preserve muscle mass during a calorie deficit.",
+        "Avoid liquid calories (sodas, juices) and focus on fiber-rich vegetables."
+      ]
     };
   }
 
-  return { error: "Invalid action" };
+  if (goal === "bulk") {
+    return {
+      meals: [
+        { name: "Breakfast", description: "Oatmeal (100g oats cooked in milk) with 1 banana, 2 tbsp peanut butter, and a scoop of whey protein", calories: 720 },
+        { name: "Morning Snack", description: "Handful of mixed nuts (50g) and 2 hardboiled eggs", calories: 430 },
+        { name: "Lunch", description: "Double Grilled Chicken Breast (200g) with white rice (200g) and half an avocado", calories: 780 },
+        { name: "Afternoon Snack", description: "Fruit smoothie with oats, peanut butter, milk, and honey", calories: 510 },
+        { name: "Dinner", description: "Lean Beef Steak (200g) with a large baked potato and roasted asparagus in olive oil", calories: 820 }
+      ],
+      totalCalories: 3260,
+      macros: { carbs: 360, protein: 185, fat: 120 },
+      dietitianTips: [
+        "Focus on calorie-dense foods like nuts, avocados, and peanut butter to reach your surplus easily.",
+        "Eat every 3-4 hours to keep muscle protein synthesis active throughout the day.",
+        "Ensure you pair this eating plan with a heavy progressive resistance training program."
+      ]
+    };
+  }
+
+  // Default: Maintain
+  return {
+    meals: [
+      { name: "Breakfast", description: "2 Eggs, 2 slices of whole wheat toast, and 1 medium orange", calories: 380 },
+      { name: "Morning Snack", description: "Greek Yogurt (150g) with 1 tbsp honey and chia seeds", calories: 190 },
+      { name: "Lunch", description: "Turkey and Cheese Sandwich on whole wheat bread, with side salad", calories: 540 },
+      { name: "Afternoon Snack", description: "1 Banana and 1oz almonds (approx. 23 nuts)", calories: 260 },
+      { name: "Dinner", description: "Grilled Salmon (150g) with brown rice (150g) and roasted green beans", calories: 630 }
+    ],
+    totalCalories: 2000,
+    macros: { carbs: 210, protein: 120, fat: 75 },
+    dietitianTips: [
+      "Keep meals balanced with equal ratios of complex carbohydrates, clean protein, and healthy fats.",
+      "Adjust portion sizes slightly if you feel your daily energy levels dropping during training.",
+      "Limit processed sugars and focus on whole foods for sustained energy."
+    ]
+  };
 }
 
 module.exports = router;

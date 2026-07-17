@@ -5,9 +5,11 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { authClient } from '@/lib/auth-client';
 import { Mail, Lock, User, Dumbbell, AlertCircle, Camera } from 'lucide-react';
+import { useToast } from '@/context/ToastContext';
 
 const RegisterPage = () => {
   const router = useRouter();
+  const { showToast } = useToast();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [imageUrl, setImageUrl] = useState('');
@@ -36,11 +38,17 @@ const RegisterPage = () => {
 
       if (res.error) {
         setError(res.error.message || 'Registration failed');
+        showToast(res.error.message || 'Registration failed', 'error');
       } else {
-        router.push('/dashboard');
+        // Instantly sign out for security, then redirect to login
+        await authClient.signOut();
+        showToast('Account created successfully! Please log in.', 'success');
+        router.push('/login');
       }
     } catch (err: any) {
-      setError(err.message || 'An unexpected error occurred during signup');
+      const msg = err.message || 'An unexpected error occurred during signup';
+      setError(msg);
+      showToast(msg, 'error');
     } finally {
       setLoading(false);
     }

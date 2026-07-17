@@ -5,14 +5,17 @@ import { useRouter } from 'next/navigation';
 import { useApp, UserProfile } from '@/context/AppContext';
 import DashboardLayout from '@/components/DashboardLayout';
 import { Scale, Info, Save, CheckCircle2 } from 'lucide-react';
+import { useToast } from '@/context/ToastContext';
 
 const ProfilePage = () => {
   const { userSession, isLoading, profile, updateProfile, calculateBmi } = useApp();
+  const { showToast } = useToast();
   const router = useRouter();
 
   const [height, setHeight] = useState(profile.height);
   const [weight, setWeight] = useState(profile.weight);
   const [age, setAge] = useState(profile.age);
+  const [gender, setGender] = useState<'male' | 'female'>('male');
   const [goal, setGoal] = useState(profile.goal);
   const [activityLevel, setActivityLevel] = useState(profile.activityLevel);
   const [calorieTarget, setCalorieTarget] = useState(profile.calorieTarget);
@@ -24,6 +27,7 @@ const ProfilePage = () => {
       setHeight(profile.height);
       setWeight(profile.weight);
       setAge(profile.age);
+      setGender(profile.gender || 'male');
       setGoal(profile.goal);
       setActivityLevel(profile.activityLevel);
       setCalorieTarget(profile.calorieTarget);
@@ -48,37 +52,49 @@ const ProfilePage = () => {
     e.preventDefault();
     setSaveSuccess(false);
 
-    const updated: Partial<UserProfile> = {
-      height: Number(height),
-      weight: Number(weight),
-      age: Number(age),
-      goal,
-      activityLevel,
-      calorieTarget: Number(calorieTarget),
-      isOnboarded: true
-    };
+    try {
+      const updated: Partial<UserProfile> = {
+        height: Number(height),
+        weight: Number(weight),
+        age: Number(age),
+        gender,
+        goal,
+        activityLevel,
+        calorieTarget: Number(calorieTarget),
+        isOnboarded: true
+      };
 
-    await updateProfile(updated);
-    setSaveSuccess(true);
-    setTimeout(() => setSaveSuccess(false), 3000);
+      await updateProfile(updated);
+      setSaveSuccess(true);
+      showToast('Biometrics updated successfully!', 'success');
+      setTimeout(() => setSaveSuccess(false), 3000);
+    } catch (err: any) {
+      showToast(err.message || 'Failed to update biometrics.', 'error');
+    }
   };
 
   const bmiDetails = calculateBmi();
 
   // Helper to suggest calorie target based on goal
   const autoSuggestCalories = () => {
-    // Basic BMR calculation: Mifflin-St Jeor Equation (Male average simplified)
-    const baseBmr = 10 * Number(weight) + 6.25 * Number(height) - 5 * Number(age) + 5;
+    // Mifflin-St Jeor Equation
+    let baseBmr = 10 * Number(weight) + 6.25 * Number(height) - 5 * Number(age);
+    if (gender === 'male') {
+      baseBmr += 5;
+    } else {
+      baseBmr -= 161;
+    }
+
     let multiplier = 1.2; // Sedentary
-    if (activityLevel === 'moderate') multiplier = 1.4;
-    if (activityLevel === 'high') multiplier = 1.6;
+    if (activityLevel === 'moderate') multiplier = 1.55;
+    if (activityLevel === 'high') multiplier = 1.8;
 
     const maintenance = Math.round(baseBmr * multiplier);
     
     if (goal === 'cut') {
-      setCalorieTarget(maintenance - 400);
+      setCalorieTarget(maintenance - 500);
     } else if (goal === 'bulk') {
-      setCalorieTarget(maintenance + 400);
+      setCalorieTarget(maintenance + 500);
     } else {
       setCalorieTarget(maintenance);
     }
@@ -107,7 +123,21 @@ const ProfilePage = () => {
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-6">
+              <div>
+                <label className="block text-xs font-extrabold text-gray-400 uppercase tracking-wider mb-2">
+                  Gender
+                </label>
+                <select
+                  value={gender}
+                  onChange={(e) => setGender(e.target.value as any)}
+                  className="w-full px-4 py-3 bg-gray-50/50 hover:bg-gray-50 focus:bg-white border border-gray-200 rounded-2xl text-sm font-semibold outline-none focus:border-brand-green transition-all cursor-pointer"
+                >
+                  <option value="male">Male</option>
+                  <option value="female">Female</option>
+                </select>
+              </div>
+
               <div>
                 <label className="block text-xs font-extrabold text-gray-400 uppercase tracking-wider mb-2">
                   Height (cm)

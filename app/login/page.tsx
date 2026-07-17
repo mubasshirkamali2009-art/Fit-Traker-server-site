@@ -6,10 +6,12 @@ import { useRouter } from 'next/navigation';
 import { useApp } from '@/context/AppContext';
 import { authClient } from '@/lib/auth-client';
 import { Mail, Lock, Dumbbell, Sparkles, AlertCircle, ArrowRight } from 'lucide-react';
+import { useToast } from '@/context/ToastContext';
 
 const LoginPage = () => {
   const router = useRouter();
   const { triggerDemoLogin } = useApp();
+  const { showToast } = useToast();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -27,12 +29,17 @@ const LoginPage = () => {
       });
 
       if (res.error) {
-        setError(res.error.message || 'Invalid credentials');
+        const errMsg = res.error.message || 'Invalid credentials';
+        setError(errMsg);
+        showToast(errMsg, 'error');
       } else {
-        router.push('/dashboard');
+        showToast('Logged in successfully!', 'success');
+        router.push('/');
       }
     } catch (err: any) {
-      setError(err.message || 'An unexpected error occurred');
+      const errMsg = err.message || 'An unexpected error occurred';
+      setError(errMsg);
+      showToast(errMsg, 'error');
     } finally {
       setLoading(false);
     }
@@ -44,11 +51,13 @@ const LoginPage = () => {
     try {
       await authClient.signIn.social({
         provider: 'google',
-        callbackURL: '/dashboard',
+        callbackURL: '/profile',
       });
       // Page will redirect automatically via OAuth flow
     } catch (err: any) {
-      setError(err.message || 'Google sign-in failed');
+      const errMsg = err.message || 'Google sign-in failed';
+      setError(errMsg);
+      showToast(errMsg, 'error');
       setLoading(false);
     }
   };
@@ -59,14 +68,16 @@ const LoginPage = () => {
     try {
       const success = await triggerDemoLogin();
       if (success) {
-        router.push('/dashboard');
+        showToast('Logged in as Demo User!', 'success');
+        router.push('/profile');
       } else {
         setError('Demo sign-in failed');
+        showToast('Demo sign-in failed', 'error');
       }
     } catch (err) {
-      setError('Could not establish connection to DB, redirecting to local fallback dashboard...');
+      showToast('Redirecting to offline fallback profile...', 'info');
       setTimeout(() => {
-        router.push('/dashboard');
+        router.push('/profile');
       }, 1000);
     } finally {
       setLoading(false);
@@ -75,7 +86,7 @@ const LoginPage = () => {
 
   return (
     <div className="flex-1 flex flex-col justify-center py-12 sm:px-6 lg:px-8 bg-gray-50/50">
-      
+
       <div className="sm:mx-auto w-full sm:max-w-md">
         <div className="flex justify-center">
           <div className="bg-brand-green p-3 rounded-2xl text-white shadow-lg shadow-brand-green/20">
@@ -95,7 +106,7 @@ const LoginPage = () => {
 
       <div className="mt-8 sm:mx-auto w-full sm:max-w-md">
         <div className="bg-white py-8 px-4 border border-gray-100 sm:rounded-3xl sm:px-10 shadow-sm">
-          
+
           {error && (
             <div className="mb-6 p-4 bg-red-50 border-l-4 border-red-500 rounded-xl flex items-start gap-3">
               <AlertCircle className="h-5 w-5 text-red-500 flex-shrink-0 mt-0.5" />

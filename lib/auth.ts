@@ -1,3 +1,5 @@
+import dns from 'node:dns'
+dns.setDefaultResultOrder('ipv4first')
 import { betterAuth } from "better-auth";
 import { mongodbAdapter } from "better-auth/adapters/mongodb";
 import { MongoClient } from "mongodb";
